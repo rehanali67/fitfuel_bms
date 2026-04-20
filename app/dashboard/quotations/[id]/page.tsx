@@ -167,20 +167,124 @@ export default function QuotationDetailPage() {
     const handleDownload = async () => {
         if (!quotation) return;
 
+        const source = document.querySelector(".quotation-print-content") as HTMLElement | null;
+        if (!source) {
+            toaster.create({ title: "Unable to download", description: "Quotation preview is not available.", type: "error" });
+            return;
+        }
+
         setIsDownloading(true);
         toaster.create({
-            id: "downloading",
+            id: "downloading-quotation-pdf",
             title: "Generating PDF...",
             type: "loading",
         });
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        toaster.dismiss("downloading");
-        toaster.create({
-            title: "Quotation downloaded",
-            description: `${quotation.quotationNumber}.pdf saved to downloads`,
-            type: "success",
-        });
-        setIsDownloading(false);
+
+        const offscreenRoot = document.createElement("div");
+        offscreenRoot.style.position = "fixed";
+        offscreenRoot.style.left = "-100000px";
+        offscreenRoot.style.top = "0";
+        offscreenRoot.style.width = "210mm";
+        offscreenRoot.style.background = "#fff";
+        offscreenRoot.style.zIndex = "-1";
+
+        const clonedQuotation = source.cloneNode(true) as HTMLElement;
+        clonedQuotation.style.width = "210mm";
+        clonedQuotation.style.minHeight = "297mm";
+        clonedQuotation.style.margin = "0";
+        clonedQuotation.style.boxShadow = "none";
+        clonedQuotation.style.background = "#fff";
+
+        offscreenRoot.appendChild(clonedQuotation);
+        document.body.appendChild(offscreenRoot);
+
+        try {
+            const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+                import("html2canvas"),
+                import("jspdf"),
+            ]);
+
+            const images = Array.from(clonedQuotation.querySelectorAll("img"));
+            await Promise.all(images.map((img) => {
+                if (img.complete) return Promise.resolve();
+                return new Promise<void>((resolve) => {
+                    img.onload = () => resolve();
+                    img.onerror = () => resolve();
+                });
+            }));
+
+            const canvas = await html2canvas(clonedQuotation, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: "#ffffff",
+                logging: false,
+            });
+
+            const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const renderWidth = pageWidth;
+            const renderHeight = pageHeight;
+            const pxPerMm = canvas.width / renderWidth;
+            const pageSliceHeightPx = Math.floor(renderHeight * pxPerMm);
+
+            let offsetY = 0;
+            let isFirstPage = true;
+
+            while (offsetY < canvas.height) {
+                const currentSliceHeight = Math.min(pageSliceHeightPx, canvas.height - offsetY);
+                const pageCanvas = document.createElement("canvas");
+                pageCanvas.width = canvas.width;
+                pageCanvas.height = currentSliceHeight;
+
+                const pageCtx = pageCanvas.getContext("2d");
+                if (!pageCtx) {
+                    throw new Error("Unable to generate PDF canvas context");
+                }
+
+                pageCtx.drawImage(
+                    canvas,
+                    0,
+                    offsetY,
+                    canvas.width,
+                    currentSliceHeight,
+                    0,
+                    0,
+                    canvas.width,
+                    currentSliceHeight
+                );
+
+                const pageImage = pageCanvas.toDataURL("image/png");
+                const pageImageHeightMm = currentSliceHeight / pxPerMm;
+
+                if (!isFirstPage) pdf.addPage();
+                pdf.addImage(pageImage, "PNG", 0, 0, renderWidth, pageImageHeightMm, undefined, "FAST");
+
+                offsetY += currentSliceHeight;
+                isFirstPage = false;
+            }
+
+            const fallbackQuotationNo = quotation.id ? `QUO-${quotation.id.slice(-6)}` : "quotation";
+            const quotationNo = (quotation.quotationNumber || fallbackQuotationNo).replace(/[^a-zA-Z0-9_-]+/g, "-");
+            pdf.save(`${quotationNo}.pdf`);
+
+            toaster.dismiss("downloading-quotation-pdf");
+            toaster.create({
+                title: "Quotation downloaded",
+                description: "Quotation PDF has been saved.",
+                type: "success",
+            });
+        } catch (err: any) {
+            toaster.dismiss("downloading-quotation-pdf");
+            toaster.create({
+                title: "Failed to download quotation",
+                description: err?.message || "Please try again",
+                type: "error",
+            });
+        } finally {
+            offscreenRoot.remove();
+            setIsDownloading(false);
+        }
     };
 
     const handleConvertToInvoice = async () => {
@@ -535,6 +639,9 @@ export default function QuotationDetailPage() {
                         <HStack gap={2} flexWrap="wrap">
                             <Button variant="outline" size="sm" loading={isPrinting} onClick={handlePrint}>
                                 <LuPrinter /> Print
+                            </Button>
+                            <Button variant="outline" size="sm" loading={isDownloading} loadingText="Downloading..." onClick={handleDownload}>
+                                <LuDownload /> Download PDF
                             </Button>
                             
                             <Link href={`/dashboard/quotations/${quotationId}/edit`}>
