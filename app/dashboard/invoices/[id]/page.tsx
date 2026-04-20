@@ -66,6 +66,7 @@ export default function InvoiceDetailPage() {
 
     const [isSending, setIsSending] = useState(false);
     const [isPrinting, setIsPrinting] = useState(false);
+    const [isDownloading, setIsDownloading] = useState(false);
     const [sendDialogOpen, setSendDialogOpen] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
@@ -140,6 +141,122 @@ export default function InvoiceDetailPage() {
     const handlePrint = () => {
         setIsPrinting(true);
         setTimeout(() => { window.print(); setIsPrinting(false); }, 100);
+    };
+
+    const handleDownloadPdf = async () => {
+        if (!invoice) return;
+
+        const source = document.querySelector(".invoice-print-content") as HTMLElement | null;
+        if (!source) {
+            toaster.create({ title: "Unable to download", description: "Invoice preview is not available.", type: "error" });
+            return;
+        }
+
+        setIsDownloading(true);
+        toaster.create({ id: "downloading-pdf", title: "Preparing PDF...", type: "loading" });
+
+        const offscreenRoot = document.createElement("div");
+        offscreenRoot.style.position = "fixed";
+        offscreenRoot.style.left = "-100000px";
+        offscreenRoot.style.top = "0";
+        offscreenRoot.style.width = "194mm";
+        offscreenRoot.style.background = "#fff";
+        offscreenRoot.style.zIndex = "-1";
+
+        const clonedInvoice = source.cloneNode(true) as HTMLElement;
+        clonedInvoice.style.width = "194mm";
+        clonedInvoice.style.minHeight = "277mm";
+        clonedInvoice.style.margin = "0";
+        clonedInvoice.style.boxShadow = "none";
+        clonedInvoice.style.background = "#fff";
+
+        offscreenRoot.appendChild(clonedInvoice);
+        document.body.appendChild(offscreenRoot);
+
+        try {
+            const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+                import("html2canvas"),
+                import("jspdf"),
+            ]);
+
+            const images = Array.from(clonedInvoice.querySelectorAll("img"));
+            await Promise.all(images.map((img) => {
+                if (img.complete) return Promise.resolve();
+                return new Promise<void>((resolve) => {
+                    img.onload = () => resolve();
+                    img.onerror = () => resolve();
+                });
+            }));
+
+            const canvas = await html2canvas(clonedInvoice, {
+                scale: 2,
+                useCORS: true,
+                backgroundColor: "#ffffff",
+                logging: false,
+            });
+
+            const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+            const pageWidth = pdf.internal.pageSize.getWidth();
+            const pageHeight = pdf.internal.pageSize.getHeight();
+            const margin = 8;
+            const renderWidth = pageWidth - margin * 2;
+            const renderHeight = pageHeight - margin * 2;
+            const pxPerMm = canvas.width / renderWidth;
+            const pageSliceHeightPx = Math.floor(renderHeight * pxPerMm);
+
+            let offsetY = 0;
+            let isFirstPage = true;
+
+            while (offsetY < canvas.height) {
+                const currentSliceHeight = Math.min(pageSliceHeightPx, canvas.height - offsetY);
+                const pageCanvas = document.createElement("canvas");
+                pageCanvas.width = canvas.width;
+                pageCanvas.height = currentSliceHeight;
+
+                const pageCtx = pageCanvas.getContext("2d");
+                if (!pageCtx) {
+                    throw new Error("Unable to generate PDF canvas context");
+                }
+
+                pageCtx.drawImage(
+                    canvas,
+                    0,
+                    offsetY,
+                    canvas.width,
+                    currentSliceHeight,
+                    0,
+                    0,
+                    canvas.width,
+                    currentSliceHeight
+                );
+
+                const pageImage = pageCanvas.toDataURL("image/png");
+                const pageImageHeightMm = currentSliceHeight / pxPerMm;
+
+                if (!isFirstPage) pdf.addPage();
+                pdf.addImage(pageImage, "PNG", margin, margin, renderWidth, pageImageHeightMm, undefined, "FAST");
+
+                offsetY += currentSliceHeight;
+                isFirstPage = false;
+            }
+
+            const fallbackInvoiceNo = invoice.id ? `INV-${invoice.id.slice(-6)}` : "invoice";
+            const invoiceNo = (invoice.invoiceNumber || fallbackInvoiceNo).replace(/[^a-zA-Z0-9_-]+/g, "-");
+            pdf.save(`${invoiceNo}.pdf`);
+
+            toaster.dismiss("downloading-pdf");
+            toaster.create({ title: "Download complete", description: "Invoice PDF has been saved.", type: "success" });
+        } catch (err: any) {
+            toaster.dismiss("downloading-pdf");
+            toaster.create({
+                title: "Failed to download PDF",
+                description: err?.message || "Please try again",
+                type: "error",
+            });
+        } finally {
+            offscreenRoot.remove();
+            setIsDownloading(false);
+        }
     };
 
     const handlePrintReceipt = () => {
@@ -359,8 +476,10 @@ export default function InvoiceDetailPage() {
                         invoice={invoice}
                         invoiceId={invoiceId}
                         isPrinting={isPrinting}
+                        isDownloading={isDownloading}
                         isSending={isSending}
                         onPrint={handlePrint}
+                        onDownloadPdf={handleDownloadPdf}
                         onPrintReceipt={handlePrintReceipt}
                         onDuplicate={handleDuplicate}
                         onSendClick={() => setSendDialogOpen(true)}

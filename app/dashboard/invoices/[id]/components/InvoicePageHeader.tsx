@@ -1,7 +1,7 @@
 "use client";
 
 import { Box, HStack, Heading, Badge, Text, Button, IconButton, Flex } from "@chakra-ui/react";
-import { LuArrowLeft, LuPencil, LuSend, LuPrinter, LuCopy, LuTrash2, LuReceiptText } from "react-icons/lu";
+import { LuArrowLeft, LuPencil, LuSend, LuPrinter, LuCopy, LuTrash2, LuReceiptText, LuDownload } from "react-icons/lu";
 import Link from "next/link";
 import { InvoiceResponse } from "@/lib/models/Invoice";
 
@@ -19,8 +19,10 @@ interface InvoicePageHeaderProps {
     invoice: InvoiceResponse;
     invoiceId: string;
     isPrinting: boolean;
+    isDownloading: boolean;
     isSending: boolean;
     onPrint: () => void;
+    onDownloadPdf: () => void;
     onPrintReceipt: () => void;
     onDuplicate: () => void;
     onSendClick: () => void;
@@ -31,8 +33,10 @@ export default function InvoicePageHeader({
     invoice,
     invoiceId,
     isPrinting,
+    isDownloading,
     isSending,
     onPrint,
+    onDownloadPdf,
     onPrintReceipt,
     onDuplicate,
     onSendClick,
@@ -72,6 +76,9 @@ export default function InvoicePageHeader({
             <HStack gap={2} flexWrap="wrap">
                 <Button variant="outline" size="sm" loading={isPrinting} onClick={onPrint}>
                     <LuPrinter /> Print
+                </Button>
+                <Button variant="outline" size="sm" loading={isDownloading} loadingText="Downloading..." onClick={onDownloadPdf}>
+                    <LuDownload /> Download PDF
                 </Button>
                 <Button variant="outline" size="sm" onClick={onPrintReceipt}>
                     <LuReceiptText /> Print Receipt
