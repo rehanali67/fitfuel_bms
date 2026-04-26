@@ -142,9 +142,28 @@ export default function InventoryPage() {
         return `"${escaped}"`;
     };
 
+    const asExcelText = (value: string) => {
+        if (!value) return "";
+        // Tab prefix is a reliable way to keep CSV cell values as text in Excel.
+        return `\t${value}`;
+    };
+
+    const formatExpiryDateForCsv = (value?: Date | string) => {
+        if (!value) return "";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return "";
+
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+
+        return asExcelText(`${year}-${month}-${day}`);
+    };
+
     const downloadCsv = (rows: Array<Array<string | number>>, fileName: string) => {
         const csvContent = rows.map((row) => row.map(csvEscape).join(",")).join("\n");
-        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const bom = "\uFEFF";
+        const blob = new Blob([bom + csvContent], { type: "text/csv;charset=utf-8;" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -205,7 +224,7 @@ export default function InventoryPage() {
                     product.id,
                     product.name,
                     product.arabicName || "",
-                    product.sku || "",
+                    asExcelText(product.sku || ""),
                     product.category || "",
                     product.stock,
                     product.minStock ?? "",
@@ -215,7 +234,7 @@ export default function InventoryPage() {
                     product.location || "",
                     product.supplierName || "",
                     product.supplierContact || "",
-                    product.expiryDate ? new Date(product.expiryDate).toISOString().split("T")[0] : "",
+                    formatExpiryDateForCsv(product.expiryDate),
                 ]),
             ];
 
