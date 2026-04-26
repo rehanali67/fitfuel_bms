@@ -181,22 +181,27 @@ export default function QuotationDetailPage() {
         });
 
         const offscreenRoot = document.createElement("div");
+        offscreenRoot.className = "chakra-theme light";
         offscreenRoot.style.position = "fixed";
         offscreenRoot.style.left = "-100000px";
         offscreenRoot.style.top = "0";
         offscreenRoot.style.width = "210mm";
         offscreenRoot.style.background = "#fff";
+        offscreenRoot.style.colorScheme = "light";
         offscreenRoot.style.zIndex = "-1";
 
         const clonedQuotation = source.cloneNode(true) as HTMLElement;
         clonedQuotation.style.width = "210mm";
-        clonedQuotation.style.minHeight = "297mm";
+        clonedQuotation.style.minHeight = "0";
+        clonedQuotation.style.maxHeight = "none";
+        clonedQuotation.style.height = "auto";
+        clonedQuotation.style.overflow = "visible";
         clonedQuotation.style.margin = "0";
         clonedQuotation.style.boxShadow = "none";
         clonedQuotation.style.background = "#fff";
 
         offscreenRoot.appendChild(clonedQuotation);
-        document.body.appendChild(offscreenRoot);
+        (source.parentElement ?? document.body).appendChild(offscreenRoot);
 
         try {
             const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
@@ -227,41 +232,57 @@ export default function QuotationDetailPage() {
             const renderHeight = pageHeight;
             const pxPerMm = canvas.width / renderWidth;
             const pageSliceHeightPx = Math.floor(renderHeight * pxPerMm);
+            const fullImageHeightMm = canvas.height / pxPerMm;
 
-            let offsetY = 0;
-            let isFirstPage = true;
+            // Most quotations are designed as a single A4 page.
+            // If we are only slightly over one page, keep one-page output to avoid a mostly blank second page.
+            if (fullImageHeightMm <= pageHeight * 1.1) {
+                const drawHeight = Math.min(fullImageHeightMm, pageHeight);
+                pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, renderWidth, drawHeight, undefined, "FAST");
+            } else {
+                let offsetY = 0;
+                let isFirstPage = true;
 
-            while (offsetY < canvas.height) {
-                const currentSliceHeight = Math.min(pageSliceHeightPx, canvas.height - offsetY);
-                const pageCanvas = document.createElement("canvas");
-                pageCanvas.width = canvas.width;
-                pageCanvas.height = currentSliceHeight;
+                while (offsetY < canvas.height) {
+                    const remainingPx = canvas.height - offsetY;
+                    const remainingMm = remainingPx / pxPerMm;
 
-                const pageCtx = pageCanvas.getContext("2d");
-                if (!pageCtx) {
-                    throw new Error("Unable to generate PDF canvas context");
+                    // Skip tiny trailing remainder to prevent adding an almost-empty final page.
+                    if (!isFirstPage && remainingMm < 10) {
+                        break;
+                    }
+
+                    const currentSliceHeight = Math.min(pageSliceHeightPx, remainingPx);
+                    const pageCanvas = document.createElement("canvas");
+                    pageCanvas.width = canvas.width;
+                    pageCanvas.height = currentSliceHeight;
+
+                    const pageCtx = pageCanvas.getContext("2d");
+                    if (!pageCtx) {
+                        throw new Error("Unable to generate PDF canvas context");
+                    }
+
+                    pageCtx.drawImage(
+                        canvas,
+                        0,
+                        offsetY,
+                        canvas.width,
+                        currentSliceHeight,
+                        0,
+                        0,
+                        canvas.width,
+                        currentSliceHeight
+                    );
+
+                    const pageImage = pageCanvas.toDataURL("image/png");
+                    const pageImageHeightMm = currentSliceHeight / pxPerMm;
+
+                    if (!isFirstPage) pdf.addPage();
+                    pdf.addImage(pageImage, "PNG", 0, 0, renderWidth, pageImageHeightMm, undefined, "FAST");
+
+                    offsetY += currentSliceHeight;
+                    isFirstPage = false;
                 }
-
-                pageCtx.drawImage(
-                    canvas,
-                    0,
-                    offsetY,
-                    canvas.width,
-                    currentSliceHeight,
-                    0,
-                    0,
-                    canvas.width,
-                    currentSliceHeight
-                );
-
-                const pageImage = pageCanvas.toDataURL("image/png");
-                const pageImageHeightMm = currentSliceHeight / pxPerMm;
-
-                if (!isFirstPage) pdf.addPage();
-                pdf.addImage(pageImage, "PNG", 0, 0, renderWidth, pageImageHeightMm, undefined, "FAST");
-
-                offsetY += currentSliceHeight;
-                isFirstPage = false;
             }
 
             const fallbackQuotationNo = quotation.id ? `QUO-${quotation.id.slice(-6)}` : "quotation";

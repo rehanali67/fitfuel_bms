@@ -23,6 +23,7 @@ import {
 } from "@chakra-ui/react";
 import {
     LuPlus,
+    LuDownload,
     LuSearch,
     LuPackage,
     LuEye,
@@ -56,6 +57,7 @@ function getStatusColor(status: string) {
 
 export default function InventoryPage() {
     const PAGE_SIZE = 100;
+    const EXPORT_PAGE_SIZE = 500;
     const router = useRouter();
     const [products, setProducts] = useState<ProductResponse[]>([]);
     const [categories, setCategories] = useState<CategoryResponse[]>([]);
@@ -74,6 +76,7 @@ export default function InventoryPage() {
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [productToDelete, setProductToDelete] = useState<ProductResponse | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [isExporting, setIsExporting] = useState(false);
 
     useEffect(() => {
         fetchCategories();
@@ -120,6 +123,119 @@ export default function InventoryPage() {
             });
         } finally {
             setIsLoading(false);
+        }
+    };
+
+    const buildInventoryParams = (page: number, limit: number) => {
+        const params = new URLSearchParams();
+        if (searchQuery) params.append("search", searchQuery);
+        if (selectedCategory && selectedCategory !== "All") params.append("category", selectedCategory);
+        if (selectedStatus && selectedStatus !== "All") params.append("status", selectedStatus);
+        params.append("page", page.toString());
+        params.append("limit", limit.toString());
+        return params;
+    };
+
+    const csvEscape = (value: unknown) => {
+        const raw = value === null || value === undefined ? "" : String(value);
+        const escaped = raw.replace(/"/g, '""');
+        return `"${escaped}"`;
+    };
+
+    const downloadCsv = (rows: Array<Array<string | number>>, fileName: string) => {
+        const csvContent = rows.map((row) => row.map(csvEscape).join(",")).join("\n");
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.setAttribute("download", fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    };
+
+    const handleExportCsv = async () => {
+        setIsExporting(true);
+        try {
+            const allProducts: ProductResponse[] = [];
+            let page = 1;
+            let totalPagesToFetch = 1;
+
+            while (page <= totalPagesToFetch) {
+                const params = buildInventoryParams(page, EXPORT_PAGE_SIZE);
+                const response = await apiClient.get<InventoryPaginatedResponse>(`/api/inventory?${params.toString()}`);
+
+                if (!response.success || !response.data) {
+                    throw new Error(response.error || "Failed to export inventory");
+                }
+
+                allProducts.push(...response.data.data);
+                totalPagesToFetch = Math.max(1, response.data.pagination.totalPages);
+                page += 1;
+            }
+
+            if (allProducts.length === 0) {
+                toaster.create({
+                    title: "No data to export",
+                    description: "There are no products matching the current filters.",
+                    type: "info",
+                });
+                return;
+            }
+
+            const rows: Array<Array<string | number>> = [
+                [
+                    "Product ID",
+                    "Name",
+                    "Arabic Name",
+                    "SKU",
+                    "Category",
+                    "Stock",
+                    "Min Stock",
+                    "Buying Price",
+                    "Selling Price",
+                    "Status",
+                    "Location",
+                    "Supplier Name",
+                    "Supplier Contact",
+                    "Expiry Date",
+                ],
+                ...allProducts.map((product) => [
+                    product.id,
+                    product.name,
+                    product.arabicName || "",
+                    product.sku || "",
+                    product.category || "",
+                    product.stock,
+                    product.minStock ?? "",
+                    product.buyingPrice ?? "",
+                    product.sellingPrice,
+                    product.status,
+                    product.location || "",
+                    product.supplierName || "",
+                    product.supplierContact || "",
+                    product.expiryDate ? new Date(product.expiryDate).toISOString().split("T")[0] : "",
+                ]),
+            ];
+
+            const dateStamp = new Date().toISOString().split("T")[0];
+            const fileName = `inventory-export-${dateStamp}.csv`;
+            downloadCsv(rows, fileName);
+
+            toaster.create({
+                title: "Export complete",
+                description: `${allProducts.length} products exported to CSV.`,
+                type: "success",
+            });
+        } catch (error) {
+            toaster.create({
+                title: "Export failed",
+                description: error instanceof Error ? error.message : "Unable to export inventory",
+                type: "error",
+            });
+        } finally {
+            setIsExporting(false);
         }
     };
 
@@ -196,6 +312,15 @@ export default function InventoryPage() {
                         </Text>
                     </Box>
                     <HStack gap={2} flexWrap="wrap">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={handleExportCsv}
+                            loading={isExporting}
+                            loadingText="Exporting"
+                        >
+                            <LuDownload /> <Text display={{ base: "none", sm: "inline" }}>Export CSV</Text>
+                        </Button>
                         <Link href="/dashboard/inventory/create">
                             <Button colorPalette="orange" size="sm">
                                 <LuPlus /> <Text display={{ base: "none", sm: "inline" }}>Add Product</Text>

@@ -156,11 +156,13 @@ export default function InvoiceDetailPage() {
         toaster.create({ id: "downloading-pdf", title: "Preparing PDF...", type: "loading" });
 
         const offscreenRoot = document.createElement("div");
+        offscreenRoot.className = "chakra-theme light";
         offscreenRoot.style.position = "fixed";
         offscreenRoot.style.left = "-100000px";
         offscreenRoot.style.top = "0";
         offscreenRoot.style.width = "194mm";
         offscreenRoot.style.background = "#fff";
+        offscreenRoot.style.colorScheme = "light";
         offscreenRoot.style.zIndex = "-1";
 
         const clonedInvoice = source.cloneNode(true) as HTMLElement;
@@ -171,7 +173,7 @@ export default function InvoiceDetailPage() {
         clonedInvoice.style.background = "#fff";
 
         offscreenRoot.appendChild(clonedInvoice);
-        document.body.appendChild(offscreenRoot);
+        (source.parentElement ?? document.body).appendChild(offscreenRoot);
 
         try {
             const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
